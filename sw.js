@@ -1,5 +1,5 @@
-const CACHE = 'benzo-v3';
-const SHELL = ['/benzo/', '/benzo/index.html', '/benzo/manifest.json'];
+const CACHE = 'benzo-v4';
+const SHELL = ['/benzo/', '/benzo/index.html', '/benzo/manifest.json', 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(()=>{}));

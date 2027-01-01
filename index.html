@@ -478,6 +478,7 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
   </div>
 </div>
 
+<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" defer></script>
 <script>
 const SB_URL = 'https://wwzhrgzmykcyaougrubq.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Ind3emhyZ3pteWtjeWFvdWdydWJxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTg3NjAzMTQsImV4cCI6MjExNDMzNjMxNH0.rLEcrYbDIqUlhQyh3q9igDhHx9z5bOsolEX_cYKfpQY';
@@ -1322,26 +1323,70 @@ function finRowsForExport(){
     sessions: a.rows.map(r=>{ const dev=state.devices.find(d=>d.id===r.device_id); return [dayKey(r.started_at), fmtClock(r.started_at), fmtClock(r.ended_at), dev?dev.name:'', r.player||'', r.phone||'', r.billed_minutes, r.amount]; })
   };
 }
-function exportXls(){
+function xlSheet(wb, name, subtitle, headers, rows, widths){
+  const BRAND='FF7A45', INK='2A211B', MUTED='9C8B7D', CREAM='FFF7EE';
+  const ws = wb.addWorksheet(name, { views:[{ rightToLeft:true, state:'frozen', ySplit: subtitle?3:2 }] });
+  ws.mergeCells(1,1,1,headers.length);
+  const t = ws.getCell(1,1);
+  t.value = 'Benzo.'; t.font = { size:18, bold:true, color:{ argb:'FF'+BRAND } };
+  t.alignment = { horizontal:'right', vertical:'middle' };
+  ws.getRow(1).height = 27;
+  let hr = 2;
+  if(subtitle){
+    ws.mergeCells(2,1,2,headers.length);
+    const sc = ws.getCell(2,1);
+    sc.value = subtitle; sc.font = { size:11, color:{ argb:'FF'+MUTED } };
+    sc.alignment = { horizontal:'right', vertical:'middle' };
+    hr = 3;
+  }
+  const hRow = ws.getRow(hr);
+  headers.forEach((h,i)=>{
+    const c = hRow.getCell(i+1);
+    c.value = h;
+    c.font = { bold:true, size:11, color:{ argb:'FFFFFFFF' } };
+    c.fill = { type:'pattern', pattern:'solid', fgColor:{ argb:'FF'+BRAND } };
+    c.alignment = { horizontal:'right', vertical:'middle' };
+  });
+  hRow.height = 23;
+  rows.forEach((r,ri)=>{
+    const row = ws.getRow(hr+1+ri);
+    r.forEach((v,i)=>{
+      const c = row.getCell(i+1);
+      c.value = (v===undefined||v===null) ? '' : v;
+      c.font = { size:11, color:{ argb:'FF'+INK } };
+      c.alignment = { horizontal:'right', vertical:'middle' };
+      if(typeof v === 'number') c.numFmt = '#,##0';
+      if(ri%2===1) c.fill = { type:'pattern', pattern:'solid', fgColor:{ argb:'FF'+CREAM } };
+    });
+  });
+  widths.forEach((w,i)=>{ ws.getColumn(i+1).width = w; });
+  return ws;
+}
+async function exportXls(){
   if(!FIN.ready){ toast('استنى البيانات تحمّل', true); return; }
-  const d = finRowsForExport();
-  const sheets = [
-    ['الملخص', ['البند','القيمة'], d.summary],
-    ['الأيام', ['التاريخ','جلسات','دقايق','إيراد','كاش'], d.days],
-    ['الأجهزة', ['الجهاز','النوع','جلسات','دقايق','إيراد'], d.devs],
-    ['العملاء', ['الاسم','الموبايل','جلسات','ساعات','متوسط دقايق','إجمالي','آخر زيارة'], d.custs],
-    ['المصاريف', ['التاريخ','النوع','ملاحظة','المبلغ','اللي سجّل'], d.expenses],
-    ['المرتبات', ['التاريخ','الموظف','الدور','المبلغ','ملاحظة'], d.payroll],
-    ['الديون', ['التاريخ','العميل','الموبايل','المبلغ','الحالة','ملاحظة'], d.debts],
-    ['الجلسات', ['التاريخ','من','إلى','الجهاز','اللاعب','الموبايل','دقايق','المبلغ'], d.sessions]
-  ];
-  const head = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="utf-8">'
-    + '<!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets>'
-    + sheets.map(s=>'<x:ExcelWorksheet><x:Name>'+esc(s[0])+'</x:Name><x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions></x:ExcelWorksheet>').join('')
-    + '</x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]--></head><body dir="rtl">';
-  const body = sheets.map(s=>xlsSheet(s[0], s[1], s[2])).join('');
-  download('benzo-fin-'+dayKey(new Date())+'.xls', head+body+'</body></html>', 'application/vnd.ms-excel');
-  toast('اتنزّل ملف Excel');
+  if(typeof ExcelJS === 'undefined'){ toast('أداة الإكسل مش محمّلة — اتأكد من النت وجرب تاني', true); return; }
+  try{
+    const d = finRowsForExport();
+    const period = 'الفترة من ' + dayKey(finFrom()) + ' إلى ' + dayKey(new Date()) + ' — كل المبالغ بالجنيه';
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'Benzo'; wb.lastModifiedBy = 'Benzo'; wb.created = new Date();
+    xlSheet(wb, 'الملخص', period, ['البند','القيمة'], d.summary, [28,18]);
+    xlSheet(wb, 'الأيام', period, ['التاريخ','جلسات','دقايق','إيراد','كاش'], d.days, [14,10,10,12,12]);
+    xlSheet(wb, 'الأجهزة', period, ['الجهاز','النوع','جلسات','دقايق','إيراد'], d.devs, [16,10,10,10,12]);
+    xlSheet(wb, 'العملاء', period, ['الاسم','الموبايل','جلسات','ساعات','متوسط دقايق','إجمالي','آخر زيارة'], d.custs, [18,16,9,9,12,12,13]);
+    xlSheet(wb, 'المصاريف', period, ['التاريخ','النوع','ملاحظة','المبلغ','اللي سجّل'], d.expenses, [14,12,26,12,14]);
+    xlSheet(wb, 'المرتبات', period, ['التاريخ','الموظف','الدور','المبلغ','ملاحظة'], d.payroll, [14,18,12,12,26]);
+    xlSheet(wb, 'الديون', period, ['التاريخ','العميل','الموبايل','المبلغ','الحالة','ملاحظة'], d.debts, [14,18,16,12,10,24]);
+    xlSheet(wb, 'الجلسات', period, ['التاريخ','من','إلى','الجهاز','اللاعب','الموبايل','دقايق','المبلغ'], d.sessions, [14,9,9,14,16,16,9,12]);
+    const buf = await wb.xlsx.writeBuffer();
+    const blob = new Blob([buf], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'benzo-fin-' + dayKey(new Date()) + '.xlsx';
+    document.body.appendChild(a); a.click();
+    setTimeout(()=>{ URL.revokeObjectURL(url); a.remove(); }, 1500);
+    toast('اتنزّل ملف Excel');
+  }catch(e){ toast('مش عارف أطلع الملف: '+e.message, true); }
 }
 function exportCustomers(){
   if(!FIN.ready){ toast('استنى البيانات تحمّل', true); return; }
