@@ -143,7 +143,7 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
 .devlist{display:grid;gap:10px;margin-bottom:8px}
 .devitem{background:var(--card);border-radius:18px;padding:12px;box-shadow:var(--chip-shadow)}
 .devhead{display:grid;grid-template-columns:1fr 96px;gap:8px;margin-bottom:8px}
-.devrates{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.devrates{display:grid;grid-template-columns:1fr;gap:8px}
 .devitem input,.devitem select{width:100%;background:var(--cream);border:1.5px solid var(--line);color:var(--ink);
   border-radius:12px;padding:11px;font-family:inherit;font-size:14px;outline:none;min-height:46px}
 .devitem label{font-size:11px;color:var(--muted);display:block;margin-bottom:4px}
@@ -195,8 +195,8 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
   <h3 id="startTitle">ابدأ</h3>
   <p class="hint" id="startHint"></p>
   <div class="pick" id="playerPick">
-    <button data-p="1" class="sel">لاعب واحد<span class="s" id="p1rate"></span></button>
-    <button data-p="2">لاعبين<span class="s" id="p2rate"></span></button>
+    <button data-p="1" class="sel">لاعب واحد</button>
+    <button data-p="2">مالتي</button>
   </div>
   <div class="durs" id="durPick">
     <button data-mode="fixed" data-min="60" class="sel">ساعة<span class="s">60 د</span></button>
@@ -296,7 +296,7 @@ function setOnline(ok){
 const elapsedMs = s => Date.now() - new Date(s.started_at).getTime();
 const MIN_MINUTES = 15;                       // أقل مدة محسوبة
 const billedMinutes = s => Math.max(MIN_MINUTES, Math.round(elapsedMs(s)/60000));
-function rateOf(s, dev){ return Number(s.rate || (s.players===2 ? dev?.price_duo : dev?.price) || dev?.price || 0); }
+function rateOf(s, dev){ return Number(s.rate || dev?.price || 0); }
 function runningAmount(s, dev){ return Math.round(billedMinutes(s)/60 * rateOf(s, dev)); }
 
 function render(){
@@ -314,7 +314,7 @@ function cardFor(dev, s){
   const nm = el('div','name'); nm.textContent = dev.name;
   const tag = el('span','tag'+(dev.kind==='ps5'?' ps5':'')); tag.textContent = dev.kind==='ps5'?'PS5':'PS4';
   top.append(nm, tag);
-  if (s && s.players===2){ const d=el('span','tag duo'); d.textContent='×٢'; top.append(d); }
+  if (s && s.players===2){ const d=el('span','tag duo'); d.textContent='مالتي'; top.append(d); }
   c.appendChild(top);
 
   if(!s){
@@ -418,8 +418,6 @@ function openStart(dev){
   startCtx = { dev, players:1, mode:'fixed', minutes:60 };
   $('#startTitle').textContent = dev.name;
   $('#startHint').textContent = (dev.kind==='ps5'?'PS5':'PS4');
-  $('#p1rate').textContent = money(dev.price)+' ج/س';
-  $('#p2rate').textContent = money(dev.price_duo)+' ج/س';
   $('#playerName').value='';
   document.querySelectorAll('#playerPick button').forEach(b=>b.classList.toggle('sel', b.dataset.p==='1'));
   document.querySelectorAll('#durPick button').forEach(b=>b.classList.toggle('sel', b.dataset.min==='60'));
@@ -435,7 +433,7 @@ document.querySelectorAll('#durPick button').forEach(b=>{
 });
 function updateStartSummary(){
   const dev = startCtx.dev; if(!dev) return;
-  const rate = Number(startCtx.players===2 ? dev.price_duo : dev.price);
+  const rate = Number(dev.price);
   let html = '<div class="row"><span>سعر الساعة</span><b>'+money(rate)+' ج</b></div>';
   if(startCtx.mode==='fixed'){
     html += '<div class="row total"><span>الحساب المتوقع</span><b>'+money(Math.round(startCtx.minutes/60*rate))+' ج</b></div>';
@@ -448,7 +446,7 @@ $('#startConfirm').onclick = async ()=>{
   const dev = startCtx.dev; if(!dev) return;
   const btn = $('#startConfirm'); btn.disabled = true;
   try{
-    const rate = Number(startCtx.players===2 ? dev.price_duo : dev.price);
+    const rate = Number(dev.price);
     await api('sessions', { method:'POST', prefer:'return=minimal', body:{
       device_id: dev.id, player: ($('#playerName').value||'').trim() || null,
       players: startCtx.players, rate,
@@ -467,7 +465,7 @@ function openClose(dev, s){
   const rate = rateOf(s, dev);
   const amt = Math.max(1, Math.round(mins/60*rate));
   $('#closeTitle').textContent = dev.name;
-  $('#closeHint').textContent = (s.player? s.player+' • ':'') + (s.players===2?'لاعبين • ':'') + (s.mode==='open'?'وقت مفتوح':(s.planned_minutes/60)+' ساعة');
+  $('#closeHint').textContent = (s.player? s.player+' • ':'') + (s.players===2?'مالتي • ':'') + (s.mode==='open'?'وقت مفتوح':(s.planned_minutes/60)+' ساعة');
   $('#closeSummary').innerHTML =
     '<div class="row"><span>المدة</span><b>'+fmtDur(elapsedMs(s))+'</b></div>'+
     '<div class="row"><span>المحسوب</span><b>'+mins+' دقيقة</b></div>'+
@@ -504,14 +502,11 @@ function renderSettings(){
     const k = el('select'); k.dataset.id=dev.id; k.dataset.f='kind';
     k.innerHTML='<option value="ps4">PS4</option><option value="ps5">PS5</option>'; k.value=dev.kind;
     head.append(n,k);
-    const rates = el('div','devrates');
-    const l1 = el('div'); const lb1 = el('label'); lb1.textContent='سعر فردي / ساعة';
+    const rates = el('div','devrates one');
+    const l1 = el('div'); const lb1 = el('label'); lb1.textContent='سعر الساعة';
     const p1 = el('input'); p1.type='number'; p1.value=dev.price; p1.dataset.id=dev.id; p1.dataset.f='price';
     l1.append(lb1,p1);
-    const l2 = el('div'); const lb2 = el('label'); lb2.textContent='سعر لاعبين / ساعة';
-    const p2 = el('input'); p2.type='number'; p2.value=dev.price_duo; p2.dataset.id=dev.id; p2.dataset.f='price_duo';
-    l2.append(lb2,p2);
-    rates.append(l1,l2);
+    rates.append(l1);
     item.append(head,rates); box.appendChild(item);
   });
 }
@@ -521,10 +516,10 @@ $('#saveDevices').onclick = async ()=>{
     const items = [...document.querySelectorAll('#devList .devitem')];
     for(const it of items){
       const n=it.querySelector('[data-f=name]'), k=it.querySelector('[data-f=kind]'),
-            p=it.querySelector('[data-f=price]'), d=it.querySelector('[data-f=price_duo]');
+            p=it.querySelector('[data-f=price]');
       await api('devices?id=eq.'+n.dataset.id,{method:'PATCH',prefer:'return=minimal',body:{
         name: n.value.trim() || ('جهاز '+n.dataset.id), kind:k.value,
-        price: Number(p.value)||0, price_duo: Number(d.value)||0 }});
+        price: Number(p.value)||0 }});
     }
     closeSheets(); toast('اتحفظ'); await load();
   }catch(e){ toast('مش عارف أحفظ: '+e.message, true); }
