@@ -326,10 +326,9 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
     <button data-p="1" class="sel">لاعب واحد</button>
     <button data-p="2">مالتي</button>
   </div>
-  <div class="durs" id="durPick">
-    <button data-mode="fixed" data-min="60" class="sel">ساعة<span class="s">60 د</span></button>
-    <button data-mode="fixed" data-min="120">ساعتين<span class="s">120 د</span></button>
-    <button data-mode="open">أوبن<span class="s">مفتوح</span></button>
+  <div class="field"><label>المدة بالساعات</label><input id="hoursInput" type="number" inputmode="decimal" min="0.5" max="12" step="0.5" value="1"></div>
+  <div class="durs" id="durPick" style="grid-template-columns:1fr">
+    <button data-mode="open">أوبن<span class="s">من غير وقت محدد</span></button>
   </div>
   <div class="field"><label>اسم اللاعب (اختياري)</label><input id="playerName" placeholder="الاسم" autocomplete="off"></div>
   <div class="field"><label>الموبايل (اختياري)</label><input id="playerPhone" inputmode="tel" placeholder="01xxxxxxxxx" autocomplete="off"></div>
@@ -794,7 +793,8 @@ function openStart(dev){
   $('#startHint').textContent = (dev.kind==='ps5'?'PS5':'PS4');
   $('#playerName').value='';
   document.querySelectorAll('#playerPick button').forEach(b=>b.classList.toggle('sel', b.dataset.p==='1'));
-  document.querySelectorAll('#durPick button').forEach(b=>b.classList.toggle('sel', b.dataset.min==='60'));
+  document.querySelectorAll('#durPick button').forEach(b=>b.classList.remove('sel'));
+  const hi0 = $('#hoursInput'); if(hi0){ hi0.value = '1'; hi0.disabled = false; }
   updateStartSummary(); openSheet('#startSheet');
 }
 document.querySelectorAll('#playerPick button').forEach(b=>{
@@ -802,15 +802,33 @@ document.querySelectorAll('#playerPick button').forEach(b=>{
     b.classList.add('sel'); startCtx.players = Number(b.dataset.p); updateStartSummary(); };
 });
 document.querySelectorAll('#durPick button').forEach(b=>{
-  b.onclick = ()=>{ document.querySelectorAll('#durPick button').forEach(x=>x.classList.remove('sel'));
-    b.classList.add('sel'); startCtx.mode=b.dataset.mode; startCtx.minutes=Number(b.dataset.min||0); updateStartSummary(); };
+  b.onclick = ()=>{
+    const turningOn = !b.classList.contains('sel');
+    document.querySelectorAll('#durPick button').forEach(x=>x.classList.remove('sel'));
+    const hi = $('#hoursInput');
+    if(turningOn){ b.classList.add('sel'); startCtx.mode='open'; startCtx.minutes=0; if(hi) hi.disabled = true; }
+    else { startCtx.mode='fixed'; startCtx.minutes = Math.max(15, Math.round((Number(hi && hi.value)||1)*60)); if(hi) hi.disabled = false; }
+    updateStartSummary();
+  };
 });
+(function(){
+  const hi = document.getElementById('hoursInput'); if(!hi) return;
+  hi.oninput = ()=>{
+    startCtx.mode = 'fixed';
+    document.querySelectorAll('#durPick button').forEach(x=>x.classList.remove('sel'));
+    startCtx.minutes = Math.max(0, Math.round((Number(hi.value)||0)*60));
+    updateStartSummary();
+  };
+})();
 function updateStartSummary(){
   const dev = startCtx.dev; if(!dev) return;
   const rate = Number(dev.price);
   let html = '<div class="row"><span>سعر الساعة</span><b>'+money(rate)+' ج</b></div>';
   if(startCtx.mode==='fixed'){
-    html += '<div class="row total"><span>الحساب المتوقع</span><b>'+money(Math.round(startCtx.minutes/60*rate))+' ج</b></div>';
+    const mins = Math.max(15, startCtx.minutes||0);
+    html += '<div class="row"><span>المدة</span><b>'+mins+' دقيقة</b></div>';
+    if((startCtx.minutes||0) > 0 && startCtx.minutes < 15) html += '<div class="row"><span>أقل مدة محسوبة</span><b>15 دقيقة</b></div>';
+    html += '<div class="row total"><span>الحساب المتوقع</span><b>'+money(Math.round(mins/60*rate))+' ج</b></div>';
   } else {
     html += '<div class="row"><span>الحساب</span><b>'+money(rate)+' ج / ساعة كاملة</b></div><div class="row total"><span>أقل مدة</span><b>15 دقيقة</b></div>';
   }
@@ -825,7 +843,7 @@ $('#startConfirm').onclick = async ()=>{
       device_id: dev.id, player: ($('#playerName').value||'').trim() || null,
       phone: ($('#playerPhone').value||'').trim() || null,
       players: startCtx.players, rate, mode: startCtx.mode,
-      planned_minutes: startCtx.mode==='fixed'? startCtx.minutes : null,
+      planned_minutes: startCtx.mode==='fixed'? Math.max(15, startCtx.minutes||0) : null,
       started_at: new Date().toISOString() };
     markAnim(dev.id,'start'); state.active.push(sess); render(); cacheState();
     try{
