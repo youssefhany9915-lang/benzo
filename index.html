@@ -379,6 +379,19 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
   <div class="pagetop"><button class="backbtn" data-close aria-label="رجوع">رجوع</button><h3>الأسعار والإعدادات</h3></div>
   <p class="hint">غيّر سعر الساعة لأي جهاز. التغيير يسري على الجلسات الجديدة.</p>
   <div class="devlist" id="devList"></div>
+  <div class="formrow" style="margin-top:10px">
+    <input id="newDevName" placeholder="اسم الجهاز الجديد">
+    <select id="newDevKind"><option value="ps4">PS4</option><option value="ps5">PS5</option></select>
+  </div>
+  <div class="formrow">
+    <input id="newDevPrice" type="number" inputmode="decimal" min="0" step="1" placeholder="سعر الساعة (ج)">
+    <button class="rowbtn ok" id="addDevBtn" style="min-height:46px">أضف جهاز</button>
+  </div>
+  <div class="panel" style="margin-top:14px">
+    <h4>العهدة — دروع وسماعات</h4>
+    <div id="invAlerts" class="mini" style="margin-bottom:10px"></div>
+    <div id="invList"></div>
+  </div>
   <div class="summary" style="margin-top:6px">
     <div class="row" style="display:block"><b style="display:block;margin-bottom:8px;color:var(--ink)">إعادة تعيين كلمة سر موظف</b></div>
     <div class="field" style="margin-bottom:10px"><label>الموظف</label><select id="resetWho"></select></div>
@@ -606,7 +619,7 @@ window.addEventListener('online', () => { flushQueue().then(()=>load()); });
 async function load(){
   try{
     const [devices, active, closed, shifts] = await Promise.all([
-      api('devices?select=id,name,kind,price,price_duo,sort,maint&order=sort.asc'),
+      api('devices?select=id,name,kind,price,price_duo,sort,maint,archived,maint_hours&order=sort.asc'),
       api('sessions?select=id,device_id,player,mode,planned_minutes,players,rate,started_at&ended_at=is.null'),
       api('sessions?select=id,device_id,player,mode,planned_minutes,players,rate,started_at,ended_at,billed_minutes,amount,method&ended_at=not.is.null&started_at=gte.'+encodeURIComponent(todayStartISO())+'&order=ended_at.desc&limit=40'),
       api('shifts?select=id,opened_by,opened_at,opening_cash,closed_by,closed_at,counted_cash&closed_at=is.null&order=opened_at.desc&limit=1').catch(()=>[])
@@ -638,7 +651,7 @@ function render(){
   const grid = $('#grid'); grid.innerHTML='';
   const byDev = {}; state.active.forEach(s=>byDev[s.device_id]=s);
   const fl = state.filter || 'all';
-  state.devices.filter(dev=>{
+  state.devices.filter(dev=>!dev.archived).filter(dev=>{
     if(fl==='free') return !byDev[dev.id] && !dev.maint;
     if(fl==='busy') return !!byDev[dev.id];
     if(fl==='maint') return !!dev.maint && !byDev[dev.id];
@@ -889,7 +902,83 @@ async function loadStaff(){
     sel.innerHTML = (rows||[]).map(p=>'<option value="'+esc(p.email||'')+'">'+esc((p.name||'—')+' — '+(p.role==='manager'?'مدير':'كاشير'))+'</option>').join('') || '<option value="">مفيش موظفين</option>';
   }catch(e){ sel.innerHTML = '<option value="">مش عارف أجيب الموظفين</option>'; }
 }
-$('#settingsBtn').onclick = ()=>{ renderSettings(); openSheet('#settingsSheet'); loadStaff(); };
+$('#settingsBtn').onclick = ()=>{ renderSettings(); openSheet('#settingsSheet'); loadStaff(); loadInv(); };
+
+/* العهدة: دروع وسماعات */
+const INV_LABEL = { controller:'دراع', headset:'سماعة' };
+const INV_STATE = { ok:'سليم', worn:'مستهلك', broken:'تالف', missing:'ناقص' };
+async function loadInv(){
+  try{
+    const rows = await api('inventory?select=id,device_id,kind,slot,condition,present,note&order=device_id.asc,kind.asc,slot.asc');
+    state.inv = rows||[];
+  }catch(e){ state.inv = state.inv||[]; }
+  renderInv();
+}
+function invState(it){ return it.present===false ? 'missing' : (it.condition||'ok'); }
+function renderInv(){
+  const box = document.getElementById('invList'); if(!box) return;
+  const items = state.inv||[];
+  if(!items.length){ box.innerHTML='<div class="empty">مفيش عهدة مسجلة</div>'; }
+  else{
+    const byDev = {};
+    items.forEach(it=>{ (byDev[it.device_id] = byDev[it.device_id]||[]).push(it); });
+    box.innerHTML = Object.keys(byDev).map(id=>{
+      const dev = state.devices.find(d=>String(d.id)===String(id)) || { name:'جهاز '+id };
+      const rows = byDev[id].map(it=>{
+        const st = invState(it);
+        const opts = Object.keys(INV_STATE).map(k=>'<option value="'+k+'"'+(k===st?' selected':'')+'>'+INV_STATE[k]+'</option>').join('');
+        return '<div style="display:flex;align-items:center;gap:8px;padding:6px 0">'
+          + '<span style="font-size:12.5px;color:var(--ink2);flex:1">'+esc(INV_LABEL[it.kind]||it.kind)+' '+it.slot+'</span>'
+          + '<select data-inv="'+it.id+'" style="background:var(--cream);border:1.5px solid var(--line);border-radius:11px;padding:8px;font-family:inherit;font-size:12.5px;color:var(--ink);min-height:40px">'+opts+'</select>'
+          + '</div>';
+      }).join('');
+      return '<div style="border-top:1px solid var(--line);padding:8px 0"><div style="font-weight:600;font-size:13px;margin-bottom:4px">'+esc(dev.name)+'</div>'+rows+'</div>';
+    }).join('');
+    box.querySelectorAll('[data-inv]').forEach(sel=>{
+      sel.onchange = async ()=>{
+        const id = sel.dataset.inv, v = sel.value;
+        try{
+          await api('inventory?id=eq.'+id, { method:'PATCH', prefer:'return:minimal', body:{ condition: v==='missing'?'ok':v, present: v!=='missing', updated_at:new Date().toISOString() } });
+          await logAudit('inventory_change', 'عهدة', { id, state:v });
+          toast('اتسجلت الحالة'); loadInv();
+        }catch(e){ toast('مش عارف أسجل: '+e.message, true); }
+      };
+    });
+  }
+  const al = document.getElementById('invAlerts'); if(!al) return;
+  const broken = items.filter(it=>it.present!==false && it.condition==='broken');
+  const missing = items.filter(it=>it.present===false);
+  const busyMissing = missing.filter(it=>state.active.some(s=>s.device_id===it.device_id));
+  const lines = [];
+  if(busyMissing.length) lines.push('⚠️ ناقص على جهاز شغال: '+busyMissing.map(it=>{ const d=state.devices.find(x=>x.id===it.device_id); return (d?d.name:'')+' '+INV_LABEL[it.kind]; }).join(' • '));
+  if(broken.length) lines.push('تالف: '+broken.length+' قطعة');
+  if(missing.length) lines.push('ناقص: '+missing.length+' قطعة');
+  al.innerHTML = lines.length ? lines.map(l=>'<div>'+esc(l)+'</div>').join('') : '<div>كل العهدة سليمة</div>';
+}
+/* إضافة جهاز */
+(function(){
+  const b = document.getElementById('addDevBtn'); if(!b) return;
+  b.onclick = async ()=>{
+    const name = (document.getElementById('newDevName').value||'').trim();
+    const kind = document.getElementById('newDevKind').value;
+    const price = Number(document.getElementById('newDevPrice').value)||0;
+    if(!name || price<=0){ toast('اكتب اسم الجهاز والسعر', true); return; }
+    b.disabled = true;
+    try{
+      const maxSort = Math.max(0, ...state.devices.map(d=>Number(d.sort)||0));
+      const rows = await api('devices', { method:'POST', prefer:'return=representation', body:{ name, kind, price, sort: maxSort+1, maint:false, archived:false } });
+      const newId = rows && rows[0] && rows[0].id;
+      if(newId){
+        await api('inventory', { method:'POST', prefer:'return=minimal', body:[
+          { device_id:newId, kind:'controller', slot:1 }, { device_id:newId, kind:'controller', slot:2 }, { device_id:newId, kind:'headset', slot:1 }] });
+      }
+      await logAudit('device_add', name, { kind, price });
+      document.getElementById('newDevName').value=''; document.getElementById('newDevPrice').value='';
+      toast('اتضاف '+name); await load(); renderSettings(); loadInv();
+    }catch(e){ toast('مش عارف أضيف: '+e.message, true); }
+    b.disabled = false;
+  };
+})();
 function renderSettings(){
   const box = $('#devList'); box.innerHTML='';
   state.devices.forEach(dev=>{
@@ -908,7 +997,19 @@ function renderSettings(){
     m1.innerHTML = '<option value="0">شغال</option><option value="1">صيانة</option>'; m1.value = dev.maint ? '1' : '0';
     l3.append(lb3,m1);
     rates.append(l1,l3);
-    item.append(head,rates); box.appendChild(item);
+    const arc = el('button','rowbtn'); arc.textContent = dev.archived ? 'رجّعه للخدمة' : 'أرشيف';
+    arc.style.marginTop='8px';
+    arc.onclick = async ()=>{
+      if(!(AUTH && AUTH.role==='manager')){ toast('للمدير بس', true); return; }
+      const to = !dev.archived;
+      if(to && !confirm('تشيل '+dev.name+' من الشاشة؟ الجلسات القديمة بتفضل محفوظة.')) return;
+      try{
+        await api('devices?id=eq.'+dev.id, { method:'PATCH', prefer:'return:minimal', body:{ archived: to } });
+        await logAudit(to?'device_archive':'device_restore', dev.name, {});
+        toast(to?'اتشال من الشاشة':'رجع للخدمة'); closeSheets(); await load();
+      }catch(e){ toast('مش عارف: '+e.message, true); }
+    };
+    item.append(head,rates,arc); box.appendChild(item);
   });
 }
 $('#saveDevices').onclick = async ()=>{
