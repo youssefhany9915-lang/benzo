@@ -155,6 +155,14 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
 .toast.on{opacity:1}
 .toast.err{background:var(--red);color:#fff}
 .skel{background:linear-gradient(100deg,var(--card),var(--cream2),var(--card));background-size:200% 100%;animation:sh 1.5s infinite}
+#loginScreen{position:fixed;inset:0;z-index:90;background:var(--cream);display:none;align-items:center;justify-content:center;padding:24px;
+  background-image:radial-gradient(600px 320px at 100% -6%, var(--glow1) 0%, rgba(255,233,214,0) 70%),radial-gradient(520px 300px at -10% 8%, var(--glow2) 0%, rgba(233,246,255,0) 72%)}
+#loginScreen.on{display:flex}
+.loginbox{width:100%;max-width:380px;background:var(--card);border-radius:26px;padding:26px 22px;box-shadow:var(--shadow)}
+.loginbox .wordmark{font-size:34px;text-align:center}
+.loginbox .sub{text-align:center;margin-bottom:22px}
+.loginerr{color:var(--red);font-size:12.5px;min-height:18px;margin-bottom:6px;text-align:center}
+#roleChip{cursor:pointer}
 @keyframes sh{0%{background-position:200% 0}100%{background-position:-200% 0}}
 </style>
 </head>
@@ -177,6 +185,7 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
       <div class="chip" id="liveChip"><span class="dot"></span><span id="liveTxt">متصل</span></div>
       <div class="chip"><b id="busyN">—</b> مشغول</div>
       <div class="chip"><b id="todayN">—</b> ج النهاردة</div>
+      <div class="chip" id="roleChip" style="display:none"></div>
     </div>
   </header>
 
@@ -238,6 +247,17 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
 
 <div class="toast" id="toast"></div>
 
+<div id="loginScreen">
+  <div class="loginbox">
+    <div class="wordmark">Benzo<i>.</i></div>
+    <div class="sub">ادخل بحسابك</div>
+    <div class="field"><label>الإيميل</label><input id="loginEmail" type="email" inputmode="email" autocomplete="username" placeholder="name@benzo.app"></div>
+    <div class="field"><label>كلمة السر</label><input id="loginPass" type="password" autocomplete="current-password" placeholder="••••••••"></div>
+    <div class="loginerr" id="loginErr"></div>
+    <button class="btn primary" id="loginBtn">دخول</button>
+  </div>
+</div>
+
 <script>
 const SB_URL = 'https://wwzhrgzmykcyaougrubq.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Ind3emhyZ3pteWtjeWFvdWdydWJxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTg3NjAzMTQsImV4cCI6MjExNDMzNjMxNH0.rLEcrYbDIqUlhQyh3q9igDhHx9z5bOsolEX_cYKfpQY';
@@ -298,13 +318,43 @@ const fmtDur = ms => { const s=Math.max(0,Math.floor(ms/1000)); const h=Math.flo
 const fmtClock = iso => { const d=new Date(iso); return pad(d.getHours())+':'+pad(d.getMinutes()); };
 const esc = s => String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-async function api(path, opts={}){
-  const headers = { 'apikey': SB_KEY, 'Authorization':'Bearer '+SB_KEY, 'Content-Type':'application/json' };
-  if (opts.method && opts.method!=='GET') headers['x-shop-key'] = SHOP_KEY;
+let AUTH = null;
+function loadAuth(){ try{ AUTH = JSON.parse(localStorage.getItem('benzo-auth')||'null'); }catch(e){ AUTH=null; } }
+function saveAuth(a){ AUTH=a; try{ localStorage.setItem('benzo-auth', JSON.stringify(a)); }catch(e){} }
+function clearAuth(){ AUTH=null; try{ localStorage.removeItem('benzo-auth'); }catch(e){} }
+async function authCall(body, path){
+  const r = await fetch(SB_URL+'/auth/v1/'+path, { method:'POST', headers:{ 'apikey':SB_KEY, 'Content-Type':'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(j.error_description || j.msg || j.error || ('HTTP '+r.status));
+  return j;
+}
+async function refreshAuth(){
+  if(!AUTH || !AUTH.refresh_token) return false;
+  try{ const j = await authCall({ refresh_token: AUTH.refresh_token }, 'token?grant_type=refresh_token');
+    AUTH.access_token = j.access_token; AUTH.refresh_token = j.refresh_token || AUTH.refresh_token;
+    AUTH.expires_at = Date.now() + ((j.expires_in||3600)*1000) - 60000; saveAuth(AUTH); return true;
+  }catch(e){ return false; }
+}
+async function api(path, opts={}, retry=true){
+  if(AUTH && AUTH.expires_at && Date.now() > AUTH.expires_at) await refreshAuth();
+  const headers = { 'apikey': SB_KEY, 'Content-Type':'application/json',
+    'Authorization': 'Bearer ' + ((AUTH && AUTH.access_token) || SB_KEY) };
   if (opts.prefer) headers['Prefer'] = opts.prefer;
   const res = await fetch(SB_URL+'/rest/v1/'+path, { method:opts.method||'GET', headers, body: opts.body?JSON.stringify(opts.body):undefined });
+  if(res.status===401 && retry && AUTH && await refreshAuth()) return api(path, opts, false);
   if(!res.ok){ let m=''; try{ m=(await res.json()).message||'' }catch(e){} throw new Error(m||('HTTP '+res.status)); }
   const t = await res.text(); return t ? JSON.parse(t) : null;
+}
+async function doLogin(email, pass){
+  const j = await authCall({ email, password: pass }, 'token?grant_type=password');
+  saveAuth({ access_token:j.access_token, refresh_token:j.refresh_token,
+    expires_at: Date.now() + ((j.expires_in||3600)*1000) - 60000 });
+  const prof = await fetch(SB_URL+'/rest/v1/profiles?select=name,role&id=eq.'+j.user.id,
+    { headers:{ apikey:SB_KEY, Authorization:'Bearer '+j.access_token } }).then(r=>r.json()).catch(()=>[]);
+  AUTH.name = (prof && prof[0] && prof[0].name) || j.user.email;
+  AUTH.role = (prof && prof[0] && prof[0].role) || 'cashier';
+  saveAuth(AUTH);
+  return AUTH;
 }
 function todayStartISO(){ const d=new Date(); d.setHours(0,0,0,0); return d.toISOString(); }
 
@@ -564,7 +614,30 @@ function toast(msg, err){
   const t=$('#toast'); t.textContent=msg; t.className='toast on'+(err?' err':'');
   clearTimeout(tt); tt=setTimeout(()=>t.className='toast',2600);
 }
-load();
+function showLogin(msg){
+  $('#loginScreen').classList.add('on');
+  if(msg) $('#loginErr').textContent = msg;
+}
+function startApp(){
+  $('#loginScreen').classList.remove('on');
+  const isMgr = AUTH && AUTH.role === 'manager';
+  $('#settingsBtn').style.display = isMgr ? '' : 'none';
+  const chip = $('#roleChip');
+  if(chip){ chip.textContent = (isMgr ? 'مدير' : 'كاشير') + ' · ' + (AUTH.name || ''); chip.style.display='';
+    chip.onclick = () => { if(confirm('تسجيل الخروج؟')){ clearAuth(); location.reload(); } }; }
+  load();
+}
+$('#loginBtn').onclick = async () => {
+  const b = $('#loginBtn'); b.disabled = true; $('#loginErr').textContent = '';
+  try{
+    await doLogin($('#loginEmail').value.trim(), $('#loginPass').value);
+    $('#loginPass').value = ''; startApp();
+  }catch(e){ $('#loginErr').textContent = 'البيانات غلط أو في مشكلة في الاتصال'; }
+  b.disabled = false;
+};
+$('#loginPass').addEventListener('keydown', e => { if(e.key==='Enter') $('#loginBtn').click(); });
+loadAuth();
+if(AUTH && AUTH.access_token) startApp(); else showLogin();
 </script>
 </body>
 </html>
