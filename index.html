@@ -83,6 +83,10 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
 .timer.late{color:var(--red)}
 .who{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .amtline{font-size:12.5px;font-weight:600;color:var(--orange-ink)}
+.pill{display:none;width:fit-content;align-items:center;gap:4px;background:var(--orange-soft);color:var(--orange-ink);
+  font-size:11px;font-weight:700;padding:4px 9px;border-radius:999px}
+.pill.on{display:inline-flex}
+.card.soon{box-shadow:0 0 0 2.5px var(--orange), var(--shadow)}
 .card.over .amtline{color:var(--red)}
 .btn{border:0;border-radius:16px;font-family:inherit;font-weight:700;font-size:15px;min-height:54px;white-space:nowrap;
   display:flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;transition:transform .12s, filter .15s;width:100%;padding:0 10px}
@@ -326,7 +330,7 @@ function cardFor(dev, s){
     const t = el('div','timer'+(late?' late':'')); t.dataset.sid=s.id; t.textContent=fmtDur(elapsedMs(s));
     const who = el('div','who'); who.textContent = (s.player? s.player : 'لاعب') + (s.mode==='open' ? '' : ' • '+(s.planned_minutes/60)+' س');
     const amt = el('div','amtline'); amt.dataset.bid=s.id; amt.textContent = 'الحساب '+money(runningAmount(s,dev))+' ج';
-    mid.append(t, who, amt); c.appendChild(mid);
+    const pill = el('div','pill'); pill.dataset.pill=s.id; mid.append(t, who, amt, pill); c.appendChild(mid);
     const b = el('button','btn '+(late?'over':'stop'));
     b.dataset.bid2=s.id; b.textContent = 'إقفال';
     b.onclick=()=>openClose(dev,s);
@@ -348,6 +352,26 @@ function renderHistory(){
   });
 }
 
+/* تنبيه قبل انتهاء الوقت */
+const alerted = new Set();
+let ac = null;
+function unlockAudio(){ try{ if(!ac) ac = new (window.AudioContext||window.webkitAudioContext)(); if(ac.state==='suspended') ac.resume(); }catch(e){} }
+document.addEventListener('click', unlockAudio, {once:false});
+function beep(times){
+  try{
+    unlockAudio(); if(!ac) return;
+    for(let i=0;i<(times||1);i++){
+      const o=ac.createOscillator(), g=ac.createGain();
+      o.connect(g); g.connect(ac.destination); o.type='sine'; o.frequency.value= i? 660: 880;
+      g.gain.setValueAtTime(0.0001, ac.currentTime + i*0.28);
+      g.gain.exponentialRampToValueAtTime(0.12, ac.currentTime + i*0.28 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + i*0.28 + 0.22);
+      o.start(ac.currentTime + i*0.28); o.stop(ac.currentTime + i*0.28 + 0.24);
+    }
+  }catch(e){}
+  if(navigator.vibrate) try{ navigator.vibrate(times===2?[120,80,120]:120); }catch(e){}
+}
+
 setInterval(()=>{
   if(state.offline) return;
   state.active.forEach(s=>{
@@ -362,6 +386,20 @@ setInterval(()=>{
       if(b){ b.textContent = 'الحساب '+money(runningAmount(s,dev))+' ج'; }
       const b2 = document.querySelector('[data-bid2="'+s.id+'"]');
       if(b2){ b2.className = 'btn ' + (late?'over':'stop'); }
+      const pill = document.querySelector('[data-pill="'+s.id+'"]');
+      if(pill){
+        if(s.mode==='fixed'){
+          const left = s.planned_minutes*60000 - elapsedMs(s);
+          if(left > 0 && left <= 5*60000){
+            pill.textContent = 'باقي '+Math.ceil(left/60000)+' د';
+            pill.classList.add('on'); card && card.classList.add('soon');
+            if(!alerted.has(s.id+':5')){ alerted.add(s.id+':5'); beep(1); }
+          } else if(left <= 0){
+            pill.classList.remove('on'); card && card.classList.remove('soon');
+            if(!alerted.has(s.id+':0')){ alerted.add(s.id+':0'); beep(2); }
+          } else { pill.classList.remove('on'); card && card.classList.remove('soon'); }
+        } else { pill.classList.remove('on'); }
+      }
     }
   });
 },1000);
