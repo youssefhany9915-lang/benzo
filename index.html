@@ -116,7 +116,11 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
   box-shadow:0 -10px 40px -20px rgba(0,0,0,.45)}
 .sheet.on{transform:translateY(0)}
 @media(min-width:720px){.sheet{inset-inline:auto;left:50%;translate:-50% 0;width:440px;border-radius:28px;bottom:22px}}
-.grab{width:40px;height:4px;border-radius:99px;background:var(--grab);margin:8px auto 16px}
+.grab{width:40px;height:4px;border-radius:99px;background:var(--grab);margin:8px auto 12px}
+.backbtn{position:absolute;top:14px;inset-inline-start:14px;background:var(--cream);border:0;color:var(--ink2);
+  font-family:inherit;font-size:13px;font-weight:600;padding:9px 14px;border-radius:12px;cursor:pointer}
+.backbtn:active{transform:scale(.96)}
+.sheet{position:relative}
 .sheet h3{margin:0 0 6px;font-size:19px;font-weight:700;color:var(--ink)}
 .sheet p.hint{margin:0 0 16px;font-size:12.5px;color:var(--muted)}
 .field{margin-bottom:14px}
@@ -186,6 +190,7 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
       <div class="chip"><b id="busyN">—</b> مشغول</div>
       <div class="chip"><b id="todayN">—</b> ج النهاردة</div>
       <div class="chip" id="roleChip" style="display:none"></div>
+      <div class="chip" id="shiftChip" style="cursor:pointer">الوردية</div>
     </div>
   </header>
 
@@ -204,6 +209,7 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
 
 <div class="sheet" id="startSheet">
   <div class="grab"></div>
+  <button class="backbtn" data-close aria-label="رجوع">رجوع</button>
   <h3 id="startTitle">ابدأ</h3>
   <p class="hint" id="startHint"></p>
   <div class="pick" id="playerPick">
@@ -223,6 +229,7 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
 
 <div class="sheet" id="closeSheet">
   <div class="grab"></div>
+  <button class="backbtn" data-close aria-label="رجوع">رجوع</button>
   <h3 id="closeTitle">إقفال</h3>
   <p class="hint" id="closeHint"></p>
   <div class="summary" id="closeSummary"></div>
@@ -234,8 +241,25 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
   <button class="linkbtn" id="cancelSession">إلغاء الجلسة</button>
 </div>
 
+<div class="sheet" id="shiftSheet">
+  <div class="grab"></div>
+  <button class="backbtn" data-close aria-label="رجوع">رجوع</button>
+  <h3>الوردية والدرج</h3>
+  <p class="hint" id="shiftHint"></p>
+  <div class="summary" id="shiftSummary"></div>
+  <div id="shiftOpenForm">
+    <div class="field"><label>الدرج في البداية (ج)</label><input id="openingCash" type="number" inputmode="decimal" min="0" step="1" value="0"></div>
+    <button class="btn primary" id="openShiftBtn">افتح وردية</button>
+  </div>
+  <div id="shiftCloseForm">
+    <div class="field"><label>الدرج في الآخر (ج)</label><input id="countedCash" type="number" inputmode="decimal" min="0" step="1" value="0"></div>
+    <button class="btn stop" id="closeShiftBtn">اقفل الوردية</button>
+  </div>
+</div>
+
 <div class="sheet" id="settingsSheet">
   <div class="grab"></div>
+  <button class="backbtn" data-close aria-label="رجوع">رجوع</button>
   <h3>الأسعار والإعدادات</h3>
   <p class="hint">غيّر سعر الساعة لأي جهاز. التغيير يسري على الجلسات الجديدة.</p>
   <div class="devlist" id="devList"></div>
@@ -263,7 +287,7 @@ const SB_URL = 'https://wwzhrgzmykcyaougrubq.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Ind3emhyZ3pteWtjeWFvdWdydWJxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTg3NjAzMTQsImV4cCI6MjExNDMzNjMxNH0.rLEcrYbDIqUlhQyh3q9igDhHx9z5bOsolEX_cYKfpQY';
 const SHOP_KEY = 'd84a59d63af84df2af908734dc7d71b1';
 
-const state = { devices:[], active:[], closed:[], loaded:false, offline:false };
+const state = { devices:[], active:[], closed:[], shift:null, loaded:false, offline:false };
 /* theme */
 const THEME_KEY='benzo-theme';
 const ICON_SUN='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"/></svg>';
@@ -360,12 +384,14 @@ function todayStartISO(){ const d=new Date(); d.setHours(0,0,0,0); return d.toIS
 
 async function load(){
   try{
-    const [devices, active, closed] = await Promise.all([
+    const [devices, active, closed, shifts] = await Promise.all([
       api('devices?select=id,name,kind,price,price_duo,sort&order=sort.asc'),
       api('sessions?select=id,device_id,player,mode,planned_minutes,players,rate,started_at&ended_at=is.null'),
-      api('sessions?select=id,device_id,player,mode,planned_minutes,players,rate,started_at,ended_at,billed_minutes,amount,method&ended_at=not.is.null&started_at=gte.'+encodeURIComponent(todayStartISO())+'&order=ended_at.desc&limit=40')
+      api('sessions?select=id,device_id,player,mode,planned_minutes,players,rate,started_at,ended_at,billed_minutes,amount,method&ended_at=not.is.null&started_at=gte.'+encodeURIComponent(todayStartISO())+'&order=ended_at.desc&limit=40'),
+      api('shifts?select=id,opened_by,opened_at,opening_cash,closed_by,closed_at,counted_cash&closed_at=is.null&order=opened_at.desc&limit=1').catch(()=>[])
     ]);
     state.devices = devices||[]; state.active = active||[]; state.closed = closed||[];
+    state.shift = (shifts && shifts[0]) || null;
     state.loaded = true; setOnline(true); render();
   }catch(e){ setOnline(false); if(!state.loaded) toast('مش قادر أوصل — اتأكد من النت', true); }
 }
@@ -386,6 +412,8 @@ function render(){
   const grid = $('#grid'); grid.innerHTML='';
   const byDev = {}; state.active.forEach(s=>byDev[s.device_id]=s);
   state.devices.forEach(dev=>grid.appendChild(cardFor(dev, byDev[dev.id])));
+  const sc = $('#shiftChip');
+  if(sc){ sc.textContent = state.shift ? ('وردية من '+fmtClock(state.shift.opened_at)) : 'مفيش وردية'; }
   $('#busyN').textContent = state.active.length;
   $('#todayN').textContent = money(state.closed.reduce((a,s)=>a+(Number(s.amount)||0),0));
   renderHistory();
@@ -489,6 +517,7 @@ setInterval(()=>{
 
 setInterval(()=>{ if(document.visibilityState==='visible') load(); }, 3500);
 document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible') load(); });
+document.addEventListener('keydown', e => { if(e.key==='Escape') closeSheets(); });
 
 /* sheets */
 function openSheet(id){ $('#scrim').classList.add('on'); $(id).classList.add('on'); }
@@ -607,6 +636,58 @@ $('#saveDevices').onclick = async ()=>{
     closeSheets(); toast('اتحفظ'); await load();
   }catch(e){ toast('مش عارف أحفظ: '+e.message, true); }
   btn.disabled=false;
+};
+
+/* الوردية */
+function shiftSales(){
+  if(!state.shift) return { total:0, cash:0, wallet:0, n:0 };
+  const since = new Date(state.shift.opened_at).getTime();
+  const rows = state.closed.filter(x => x.ended_at && new Date(x.ended_at).getTime() >= since);
+  const cash = rows.filter(r=>r.method==='cash').reduce((a,r)=>a+Number(r.amount||0),0);
+  const wallet = rows.filter(r=>r.method==='wallet').reduce((a,r)=>a+Number(r.amount||0),0);
+  return { total: cash+wallet, cash, wallet, n: rows.length };
+}
+function openShiftSheet(){
+  const isMgr = AUTH && AUTH.role==='manager';
+  const sh = state.shift;
+  $('#shiftOpenForm').style.display = (!sh && isMgr) ? '' : 'none';
+  $('#shiftCloseForm').style.display = (sh && isMgr) ? '' : 'none';
+  if(!sh){
+    $('#shiftHint').textContent = isMgr ? 'ابدأ وردية جديدة واكتب الدرج اللي بدأت بيه.' : 'مفيش وردية مفتوحة. كلّم المدير.';
+    $('#shiftSummary').innerHTML = '<div class="row"><span>الحالة</span><b>مقفولة</b></div>';
+  } else {
+    const s2 = shiftSales();
+    $('#shiftHint').textContent = 'مفتوحة من ' + fmtClock(sh.opened_at) + ' — ' + (sh.opened_by||'');
+    $('#shiftSummary').innerHTML =
+      '<div class="row"><span>درج البداية</span><b>'+money(sh.opening_cash)+' ج</b></div>'+
+      '<div class="row"><span>مبيعات الوردية</span><b>'+money(s2.total)+' ج</b></div>'+
+      '<div class="row"><span>كاش / محفظة</span><b>'+money(s2.cash)+' / '+money(s2.wallet)+'</b></div>'+
+      '<div class="row"><span>عدد الجلسات</span><b>'+s2.n+'</b></div>'+
+      '<div class="row total"><span>المفروض في الدرج</span><b>'+money(Number(sh.opening_cash||0)+s2.cash)+' ج</b></div>';
+    if(isMgr) $('#countedCash').value = Math.round(Number(sh.opening_cash||0)+s2.cash);
+  }
+  openSheet('#shiftSheet');
+}
+if(document.getElementById('shiftChip')) document.getElementById('shiftChip').onclick = openShiftSheet;
+if(document.getElementById('openShiftBtn')) document.getElementById('openShiftBtn').onclick = async ()=>{
+  const b = document.getElementById('openShiftBtn'); b.disabled = true;
+  try{
+    await api('shifts', { method:'POST', prefer:'return=minimal', body:{
+      opened_by: (AUTH && AUTH.name) || 'مدير', opening_cash: Number(document.getElementById('openingCash').value)||0 }});
+    closeSheets(); toast('الوردية اتفتحت'); await load();
+  }catch(e){ toast('مش عارف أفتح الوردية: '+e.message, true); }
+  b.disabled = false;
+};
+if(document.getElementById('closeShiftBtn')) document.getElementById('closeShiftBtn').onclick = async ()=>{
+  const sh = state.shift; if(!sh) return;
+  const b = document.getElementById('closeShiftBtn'); b.disabled = true;
+  try{
+    const counted = Number(document.getElementById('countedCash').value)||0;
+    await api('shifts?id=eq.'+sh.id, { method:'PATCH', prefer:'return=minimal', body:{
+      closed_by: (AUTH && AUTH.name) || 'مدير', closed_at: new Date().toISOString(), counted_cash: counted }});
+    closeSheets(); toast('الوردية اتقفلت — الدرج '+money(counted)+' ج'); await load();
+  }catch(e){ toast('مش عارف أقفل الوردية: '+e.message, true); }
+  b.disabled = false;
 };
 
 let tt=null;
