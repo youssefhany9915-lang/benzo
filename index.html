@@ -71,14 +71,20 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
 .card{background:var(--card);border-radius:var(--r,24px);padding:16px;box-shadow:var(--shadow);
   display:flex;flex-direction:column;gap:12px;min-height:186px;transition:transform .15s, background .25s}
 .card:active{transform:scale(.995)}
-.card.busy{background:linear-gradient(180deg,var(--card) 38%,var(--orange-soft))}
-.card.over{background:linear-gradient(180deg,var(--card) 32%,var(--red-soft))}
+.card.busy{background:linear-gradient(180deg,var(--card) 38%,var(--red-soft))}
+.card.over{background:linear-gradient(180deg,var(--card) 30%,#3A1010);animation:pulseover 1.8s ease-in-out infinite}
+[data-theme="day"] .card.over{background:linear-gradient(180deg,var(--card) 30%,#FFD9D9)}
+.card.maint{background:linear-gradient(180deg,var(--card) 38%,#FFF3CC)}
+[data-theme="dark"] .card.maint{background:linear-gradient(180deg,var(--card) 38%,#3A3115)}
+@keyframes pulseover{0%,100%{box-shadow:0 0 0 0 rgba(239,68,68,.55), var(--shadow)}50%{box-shadow:0 0 0 6px rgba(239,68,68,0), var(--shadow)}}
 .card .top{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:nowrap}
 .name{font-size:15.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1 1 auto;min-width:0}
 .tag{font-size:10.5px;font-weight:600;padding:3px 8px;border-radius:8px;background:var(--cream);
   color:var(--muted);flex:none}
 .tag.ps5{background:var(--blue-soft);color:var(--blue-ink)}
 .tag.duo{background:var(--orange-soft);color:var(--orange-ink)}
+.tag.maint{background:#FFEFB8;color:#8A6A00}
+[data-theme="dark"] .tag.maint{background:#3A3115;color:#F5D77A}
 .card .mid{flex:1;display:flex;flex-direction:column;justify-content:center;gap:6px}
 .state{font-size:13px;color:var(--muted)}
 .timer{font-size:30px;font-weight:700;letter-spacing:-1px;font-variant-numeric:tabular-nums;line-height:1.05;color:var(--ink)}
@@ -94,7 +100,7 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
   display:flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;transition:transform .12s, filter .15s;width:100%;padding:0 10px}
 .btn:active{transform:scale(.97);filter:brightness(.97)}
 .btn.start{background:var(--green);color:var(--green-on);box-shadow:0 10px 20px -14px var(--green)}
-.btn.stop{background:var(--orange);color:var(--orange-on);box-shadow:0 10px 20px -14px var(--orange)}
+.btn.stop{background:var(--ink);color:var(--cream2);box-shadow:0 10px 20px -14px rgba(0,0,0,.4)}
 .btn.over{background:var(--red);color:var(--red-on);box-shadow:0 10px 20px -14px var(--red)}
 .btn.primary{background:var(--ink);color:var(--cream2)}
 .btn.ghost{background:var(--cream);color:var(--ink2)}
@@ -148,7 +154,7 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
 .devlist{display:grid;gap:10px;margin-bottom:8px}
 .devitem{background:var(--card);border-radius:18px;padding:12px;box-shadow:var(--chip-shadow)}
 .devhead{display:grid;grid-template-columns:1fr 96px;gap:8px;margin-bottom:8px}
-.devrates{display:grid;grid-template-columns:1fr;gap:8px}
+.devrates{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .devitem input,.devitem select{width:100%;background:var(--cream);border:1.5px solid var(--line);color:var(--ink);
   border-radius:12px;padding:11px;font-family:inherit;font-size:14px;outline:none;min-height:46px}
 .devitem label{font-size:11px;color:var(--muted);display:block;margin-bottom:4px}
@@ -420,7 +426,7 @@ window.addEventListener('online', () => { flushQueue().then(()=>load()); });
 async function load(){
   try{
     const [devices, active, closed, shifts] = await Promise.all([
-      api('devices?select=id,name,kind,price,price_duo,sort&order=sort.asc'),
+      api('devices?select=id,name,kind,price,price_duo,sort,maint&order=sort.asc'),
       api('sessions?select=id,device_id,player,mode,planned_minutes,players,rate,started_at&ended_at=is.null'),
       api('sessions?select=id,device_id,player,mode,planned_minutes,players,rate,started_at,ended_at,billed_minutes,amount,method&ended_at=not.is.null&started_at=gte.'+encodeURIComponent(todayStartISO())+'&order=ended_at.desc&limit=40'),
       api('shifts?select=id,opened_by,opened_at,opening_cash,closed_by,closed_at,counted_cash&closed_at=is.null&order=opened_at.desc&limit=1').catch(()=>[])
@@ -467,7 +473,18 @@ function cardFor(dev, s){
   if (s && s.players===2){ const d=el('span','tag duo'); d.textContent='مالتي'; top.append(d); }
   c.appendChild(top);
 
-  if(!s){
+  if(!s && dev.maint){
+    c.classList.add('maint');
+    const tg = el('span','tag maint'); tg.textContent='صيانة'; top.appendChild(tg);
+    const mid = el('div','mid');
+    const st = el('div','state'); st.textContent='تحت الصيانة';
+    mid.append(st); c.appendChild(mid);
+    const b = el('button','btn ghost'); b.textContent='إرجاع للخدمة';
+    b.onclick = async ()=>{ if(!(AUTH&&AUTH.role==='manager')){ toast('للمدير بس', true); return; }
+      try{ await api('devices?id=eq.'+dev.id,{method:'PATCH',prefer:'return=minimal',body:{maint:false}}); logAudit('maint_off', dev.name, {}); await load(); }
+      catch(e){ toast('مش عارف: '+e.message, true); } };
+    c.appendChild(b);
+  } else if(!s){
     const mid = el('div','mid');
     const st = el('div','state'); st.textContent='فاضي';
     mid.append(st); c.appendChild(mid);
@@ -628,6 +645,8 @@ function openClose(dev, s){
     '<div class="row"><span>المحسوب</span><b>'+mins+' دقيقة</b></div>'+
     '<div class="row"><span>سعر الساعة</span><b>'+money(rate)+' ج</b></div>';
   $('#finalAmount').value = amt;
+  const cs = document.getElementById('cancelSession');
+  if(cs) cs.style.display = (AUTH && AUTH.role==='manager') ? '' : 'none';
   openSheet('#closeSheet');
 }
 $('#payCash').onclick = ()=>finishClose('cash');
@@ -649,10 +668,17 @@ async function finishClose(method){
   }
 }
 $('#cancelSession').onclick = async ()=>{
-  const { s } = closeCtx; if(!s) return;
-  if(!confirm('تلغي الجلسة من غير حساب؟')) return;
-  try{ await api('sessions?id=eq.'+s.id,{method:'DELETE',prefer:'return=minimal'}); closeSheets(); toast('اتلغت'); await load(); }
-  catch(e){ toast('مش عارف ألغي: '+e.message, true); }
+  const { s, dev } = closeCtx; if(!s) return;
+  if(!(AUTH && AUTH.role==='manager')){ toast('الإلغاء بموافقة المدير بس', true); return; }
+  const reason = prompt('سبب الإلغاء (مطلوب):');
+  if(reason===null) return;
+  if(!reason.trim()){ toast('لازم تكتب سبب', true); return; }
+  try{
+    await api('sessions?id=eq.'+s.id,{method:'DELETE',prefer:'return=minimal'});
+    await logAudit('session_cancel', (dev&&dev.name)||'', { reason: reason.trim(), player: s.player||null,
+      started_at: s.started_at, amount: Math.round(runningAmount(s, dev)) });
+    closeSheets(); toast('اتلغت واتسجلت في السجل'); await load();
+  }catch(e){ toast('مش عارف ألغي: '+e.message, true); }
 };
 
 /* settings */
@@ -670,7 +696,11 @@ function renderSettings(){
     const l1 = el('div'); const lb1 = el('label'); lb1.textContent='سعر الساعة';
     const p1 = el('input'); p1.type='number'; p1.value=dev.price; p1.dataset.id=dev.id; p1.dataset.f='price';
     l1.append(lb1,p1);
-    rates.append(l1);
+    const l3 = el('div'); const lb3 = el('label'); lb3.textContent='الحالة';
+    const m1 = el('select'); m1.dataset.id=dev.id; m1.dataset.f='maint';
+    m1.innerHTML = '<option value="0">شغال</option><option value="1">صيانة</option>'; m1.value = dev.maint ? '1' : '0';
+    l3.append(lb3,m1);
+    rates.append(l1,l3);
     item.append(head,rates); box.appendChild(item);
   });
 }
@@ -680,15 +710,25 @@ $('#saveDevices').onclick = async ()=>{
     const items = [...document.querySelectorAll('#devList .devitem')];
     for(const it of items){
       const n=it.querySelector('[data-f=name]'), k=it.querySelector('[data-f=kind]'),
-            p=it.querySelector('[data-f=price]');
+            p=it.querySelector('[data-f=price]'), m=it.querySelector('[data-f=maint]');
+      const old = state.devices.find(d=>String(d.id)===String(n.dataset.id)) || {};
+      const newPrice = Number(p.value)||0;
       await api('devices?id=eq.'+n.dataset.id,{method:'PATCH',prefer:'return=minimal',body:{
         name: n.value.trim() || ('جهاز '+n.dataset.id), kind:k.value,
-        price: Number(p.value)||0 }});
+        price: newPrice, maint: m ? m.value === '1' : false }});
+      if(Number(old.price)!==newPrice) await logAudit('price_change', n.value.trim() || ('جهاز '+n.dataset.id), { from: Number(old.price)||0, to: newPrice });
     }
     closeSheets(); toast('اتحفظ'); await load();
   }catch(e){ toast('مش عارف أحفظ: '+e.message, true); }
   btn.disabled=false;
 };
+
+/* سجل التعديلات */
+async function logAudit(action, target, detail){
+  try{ await api('audit_log', { method:'POST', prefer:'return=minimal', body:{
+    actor: (AUTH && AUTH.name) || 'مستخدم', actor_id: (AUTH && AUTH.user_id) || null,
+    action, target: target || null, detail: detail || {} } }); }catch(e){}
+}
 
 /* الوردية */
 function shiftSales(){
