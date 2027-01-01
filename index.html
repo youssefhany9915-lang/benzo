@@ -173,6 +173,15 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
 .loginerr{color:var(--red);font-size:12.5px;min-height:18px;margin-bottom:6px;text-align:center}
 #roleChip{cursor:pointer}
 @keyframes sh{0%{background-position:200% 0}100%{background-position:-200% 0}}
+.sheet.pagemode{inset:0;bottom:0;border-radius:0;max-height:none;height:100dvh;padding:0 18px calc(26px + env(safe-area-inset-bottom));
+  transform:none;opacity:0;pointer-events:none;transition:opacity .16s ease;overflow:auto;box-shadow:none;background:var(--cream2)}
+.sheet.pagemode.on{opacity:1;pointer-events:auto;transform:none}
+@media(min-width:720px){.sheet.pagemode{inset:0;left:0;translate:0;width:auto;border-radius:0;bottom:0}}
+.sheet.pagemode .grab{display:none}
+.pagetop{position:sticky;top:0;z-index:2;background:var(--cream2);display:flex;align-items:center;gap:10px;
+  padding:calc(14px + env(safe-area-inset-top)) 0 12px;border-bottom:1px solid var(--line);margin-bottom:18px}
+.pagetop h3{margin:0;font-size:17px;font-weight:700;flex:1;text-align:center}
+.pagetop .backbtn{position:static;inset-inline-end:auto;background:var(--card);box-shadow:var(--chip-shadow)}
 /* ===== الصفحة المالية ===== */
 .finpage{position:fixed;inset:0;z-index:70;background:var(--cream);display:none;overflow:auto;
   padding-bottom:calc(34px + env(safe-area-inset-bottom));
@@ -310,10 +319,8 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
 
 <div class="scrim" id="scrim"></div>
 
-<div class="sheet" id="startSheet">
-  <div class="grab"></div>
-  <button class="backbtn" data-close aria-label="رجوع">رجوع</button>
-  <h3 id="startTitle">ابدأ</h3>
+<div class="sheet pagemode" id="startSheet">
+  <div class="pagetop"><button class="backbtn" data-close aria-label="رجوع">رجوع</button><h3 id="startTitle">ابدأ</h3></div>
   <p class="hint" id="startHint"></p>
   <div class="pick" id="playerPick">
     <button data-p="1" class="sel">لاعب واحد</button>
@@ -331,10 +338,8 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
   <button class="linkbtn" data-close>إلغاء</button>
 </div>
 
-<div class="sheet" id="closeSheet">
-  <div class="grab"></div>
-  <button class="backbtn" data-close aria-label="رجوع">رجوع</button>
-  <h3 id="closeTitle">إقفال</h3>
+<div class="sheet pagemode" id="closeSheet">
+  <div class="pagetop"><button class="backbtn" data-close aria-label="رجوع">رجوع</button><h3 id="closeTitle">إقفال</h3></div>
   <p class="hint" id="closeHint"></p>
   <div class="summary" id="closeSummary"></div>
   <div class="field"><label>المبلغ (تقدر تعدله)</label><input id="finalAmount" type="number" inputmode="decimal" min="0" step="1"></div>
@@ -370,15 +375,13 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
   </div>
 </div>
 
-<div class="sheet" id="settingsSheet">
-  <div class="grab"></div>
-  <button class="backbtn" data-close aria-label="رجوع">رجوع</button>
-  <h3>الأسعار والإعدادات</h3>
+<div class="sheet pagemode" id="settingsSheet">
+  <div class="pagetop"><button class="backbtn" data-close aria-label="رجوع">رجوع</button><h3>الأسعار والإعدادات</h3></div>
   <p class="hint">غيّر سعر الساعة لأي جهاز. التغيير يسري على الجلسات الجديدة.</p>
   <div class="devlist" id="devList"></div>
   <div class="summary" style="margin-top:6px">
     <div class="row" style="display:block"><b style="display:block;margin-bottom:8px;color:var(--ink)">إعادة تعيين كلمة سر موظف</b></div>
-    <div class="field" style="margin-bottom:10px"><label>إيميل الموظف</label><input id="resetEmail" value="cashier@benzo.app" autocomplete="off"></div>
+    <div class="field" style="margin-bottom:10px"><label>الموظف</label><select id="resetWho"></select></div>
     <div class="field" style="margin-bottom:10px"><label>كلمة السر الجديدة</label><input id="resetPass" type="password" autocomplete="new-password"></div>
     <button class="btn ghost" id="resetPassBtn">إعادة التعيين</button>
   </div>
@@ -879,7 +882,14 @@ $('#cancelSession').onclick = async ()=>{
 };
 
 /* settings */
-$('#settingsBtn').onclick = ()=>{ renderSettings(); openSheet('#settingsSheet'); };
+async function loadStaff(){
+  const sel = document.getElementById('resetWho'); if(!sel) return;
+  try{
+    const rows = await api('profiles?select=id,name,role,email&order=role');
+    sel.innerHTML = (rows||[]).map(p=>'<option value="'+esc(p.email||'')+'">'+esc((p.name||'—')+' — '+(p.role==='manager'?'مدير':'كاشير'))+'</option>').join('') || '<option value="">مفيش موظفين</option>';
+  }catch(e){ sel.innerHTML = '<option value="">مش عارف أجيب الموظفين</option>'; }
+}
+$('#settingsBtn').onclick = ()=>{ renderSettings(); openSheet('#settingsSheet'); loadStaff(); };
 function renderSettings(){
   const box = $('#devList'); box.innerHTML='';
   state.devices.forEach(dev=>{
@@ -1006,9 +1016,10 @@ if(sp) sp.onclick = async () => {
 };
 var rp = document.getElementById('resetPassBtn');
 if(rp) rp.onclick = async () => {
-  const email = document.getElementById('resetEmail').value.trim();
+  const pick = document.getElementById('resetWho');
+  const email = pick ? pick.value : '';
   const pass = document.getElementById('resetPass').value;
-  if(!email || pass.length < 6){ toast('اكتب الإيميل وكلمة سر ٦ حروف على الأقل', true); return; }
+  if(!email || pass.length < 6){ toast('اختار الموظف واكتب كلمة سر ٦ حروف على الأقل', true); return; }
   rp.disabled = true;
   try{
     const r = await fetch(SB_URL+'/functions/v1/admin-reset', { method:'POST',
