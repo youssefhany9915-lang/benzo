@@ -1,19 +1,35 @@
-self.addEventListener('install', e => self.skipWaiting());
-self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
+const CACHE = 'benzo-v3';
+const SHELL = ['/benzo/', '/benzo/index.html', '/benzo/manifest.json'];
+
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(()=>{}));
+  self.skipWaiting();
+});
+self.addEventListener('activate', e => {
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(()=>self.clients.claim()));
+});
+self.addEventListener('fetch', e => {
+  const req = e.request;
+  const u = new URL(req.url);
+  if (req.method !== 'GET') return;
+  if (u.origin !== location.origin) return;            // Supabase + fonts go to the network
+  if (!u.pathname.startsWith('/benzo')) return;
+  e.respondWith(
+    fetch(req).then(resp => {
+      const copy = resp.clone();
+      caches.open(CACHE).then(c => c.put(req, copy)).catch(()=>{});
+      return resp;
+    }).catch(() => caches.match(req).then(r => r || caches.match('/benzo/index.html')))
+  );
+});
 self.addEventListener('push', function(e){
   let d = {};
   try { d = e.data.json(); } catch(err) { d = { title:'Benzo', body: e.data ? e.data.text() : '' }; }
-  const opts = {
-    body: d.body || '',
-    tag: d.tag || 'benzo',
-    renotify: true,
-    vibrate: d.vibrate || [200,100,200],
-    requireInteraction: false,
-    dir: 'rtl',
-    lang: 'ar',
+  e.waitUntil(self.registration.showNotification(d.title || 'Benzo', {
+    body: d.body || '', tag: d.tag || 'benzo', renotify: true,
+    vibrate: d.vibrate || [200,100,200], dir: 'rtl', lang: 'ar',
     data: { url: d.url || '/benzo/' }
-  };
-  e.waitUntil(self.registration.showNotification(d.title || 'Benzo', opts));
+  }));
 });
 self.addEventListener('notificationclick', function(e){
   e.notification.close();

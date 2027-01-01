@@ -291,8 +291,7 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
   <div class="loginbox">
     <div class="wordmark">Benzo<i>.</i></div>
     <div class="sub">ادخل بحسابك</div>
-    <div class="field"><label>الإيميل</label><input id="loginEmail" type="email" inputmode="email" autocomplete="username" placeholder="name@benzo.app"></div>
-    <div class="field"><label>كلمة السر</label><input id="loginPass" type="password" autocomplete="current-password" placeholder="••••••••"></div>
+    <div class="field"><label>كلمة السر</label><input id="loginPass" type="password" autocomplete="current-password" placeholder="••••••••" enterkeyhint="go"></div>
     <div class="loginerr" id="loginErr"></div>
     <button class="btn primary" id="loginBtn">دخول</button>
   </div>
@@ -385,8 +384,10 @@ async function api(path, opts={}, retry=true){
   if(!res.ok){ let m=''; try{ m=(await res.json()).message||'' }catch(e){} throw new Error(m||('HTTP '+res.status)); }
   const t = await res.text(); return t ? JSON.parse(t) : null;
 }
-async function doLogin(email, pass){
-  const j = await authCall({ email, password: pass }, 'token?grant_type=password');
+async function doLogin(pass){
+  const r = await fetch(SB_URL+'/functions/v1/login', { method:'POST', headers:{ 'apikey':SB_KEY, 'Content-Type':'application/json' }, body: JSON.stringify({ password: pass }) });
+  const j = await r.json().catch(()=>({}));
+  if(!r.ok || !j.access_token) throw new Error(j.error || ('HTTP '+r.status));
   saveAuth({ access_token:j.access_token, refresh_token:j.refresh_token,
     expires_at: Date.now() + ((j.expires_in||3600)*1000) - 60000 });
   const prof = await fetch(SB_URL+'/rest/v1/profiles?select=name,role&id=eq.'+j.user.id,
@@ -398,6 +399,25 @@ async function doLogin(email, pass){
 }
 function todayStartISO(){ const d=new Date(); d.setHours(0,0,0,0); return d.toISOString(); }
 
+function cacheState(){ try{ localStorage.setItem('benzo-state', JSON.stringify({ devices:state.devices, active:state.active, closed:state.closed, shift:state.shift, at:Date.now() })); }catch(e){} }
+function restoreState(){ try{ const c = JSON.parse(localStorage.getItem('benzo-state')||'null');
+  if(c && c.devices && c.devices.length){ state.devices=c.devices||[]; state.active=c.active||[]; state.closed=c.closed||[]; state.shift=c.shift||null; state.loaded=true; render(); return true; } }catch(e){} return false; }
+function qPush(op){ try{ const q = JSON.parse(localStorage.getItem('benzo-queue')||'[]'); q.push(op); localStorage.setItem('benzo-queue', JSON.stringify(q)); }catch(e){} }
+function qLen(){ try{ return (JSON.parse(localStorage.getItem('benzo-queue')||'[]')).length; }catch(e){ return 0; } }
+async function flushQueue(){
+  let q = []; try{ q = JSON.parse(localStorage.getItem('benzo-queue')||'[]'); }catch(e){ q=[]; }
+  if(!q.length) return 0;
+  const left = [];
+  for(const op of q){
+    try{ await api(op.path, op.opts, false); }
+    catch(e){ left.push(op); }
+  }
+  try{ localStorage.setItem('benzo-queue', JSON.stringify(left)); }catch(e){}
+  if(q.length && !left.length) toast('اترفعت '+q.length+' عملية كانت مستنية النت');
+  return left.length;
+}
+window.addEventListener('online', () => { flushQueue().then(()=>load()); });
+
 async function load(){
   try{
     const [devices, active, closed, shifts] = await Promise.all([
@@ -408,8 +428,12 @@ async function load(){
     ]);
     state.devices = devices||[]; state.active = active||[]; state.closed = closed||[];
     state.shift = (shifts && shifts[0]) || null;
-    state.loaded = true; setOnline(true); render();
-  }catch(e){ setOnline(false); if(!state.loaded) toast('مش قادر أوصل — اتأكد من النت', true); }
+    state.loaded = true; setOnline(true); render(); cacheState();
+    if(qLen()) flushQueue();
+  }catch(e){ setOnline(false);
+    if(!state.loaded){ const ok = restoreState(); if(!ok) toast('مش قادر أوصل — اتأكد من النت', true); }
+    if(qLen()) { const q=document.getElementById('liveTxt'); if(q) q.textContent = 'غير متصل ('+qLen()+')'; }
+  }
 }
 function setOnline(ok){
   state.offline = !ok;
@@ -575,13 +599,19 @@ $('#startConfirm').onclick = async ()=>{
   const btn = $('#startConfirm'); btn.disabled = true;
   try{
     const rate = Number(dev.price);
-    await api('sessions', { method:'POST', prefer:'return=minimal', body:{
+    const sess = { id: (crypto && crypto.randomUUID ? crypto.randomUUID() : 'loc-'+Date.now()),
       device_id: dev.id, player: ($('#playerName').value||'').trim() || null,
-      players: startCtx.players, rate,
-      mode: startCtx.mode, planned_minutes: startCtx.mode==='fixed'? startCtx.minutes : null,
-      started_at: new Date().toISOString()
-    }});
-    closeSheets(); toast('بدأت — '+dev.name); await load();
+      players: startCtx.players, rate, mode: startCtx.mode,
+      planned_minutes: startCtx.mode==='fixed'? startCtx.minutes : null,
+      started_at: new Date().toISOString() };
+    state.active.push(sess); render(); cacheState();
+    try{
+      await api('sessions', { method:'POST', prefer:'resolution=ignore-duplicates,return=minimal', body: sess });
+      closeSheets(); toast('بدأت — '+dev.name); await load();
+    }catch(e){
+      qPush({ path:'sessions', opts:{ method:'POST', prefer:'resolution=ignore-duplicates,return=minimal', body: sess } });
+      closeSheets(); toast('اتسجلت على الجهاز — هتترفع أول ما النت يرجع');
+    }
   }catch(e){ toast('مش عارف أبدأ: '+e.message, true); }
   btn.disabled=false;
 };
@@ -606,11 +636,18 @@ $('#payWallet').onclick = ()=>finishClose('wallet');
 async function finishClose(method){
   const { s } = closeCtx; if(!s) return;
   const amount = Number($('#finalAmount').value)||0;
+  const ended = new Date().toISOString(); const mins2 = billedMinutes(s);
+  state.active = state.active.filter(x=>x.id!==s.id);
+  state.closed.unshift(Object.assign({}, s, { ended_at: ended, billed_minutes: mins2, amount, method }));
+  render(); cacheState();
+  const body = { ended_at: ended, billed_minutes: mins2, amount, method };
   try{
-    await api('sessions?id=eq.'+s.id, { method:'PATCH', prefer:'return=minimal', body:{
-      ended_at:new Date().toISOString(), billed_minutes: billedMinutes(s), amount, method }});
+    await api('sessions?id=eq.'+s.id, { method:'PATCH', prefer:'return=minimal', body });
     closeSheets(); toast('اتقفلت — '+money(amount)+' ج'); await load();
-  }catch(e){ toast('مش عارف أقفل: '+e.message, true); }
+  }catch(e){
+    qPush({ path:'sessions?id=eq.'+s.id, opts:{ method:'PATCH', prefer:'return=minimal', body } });
+    closeSheets(); toast('اتقفلت على الجهاز — هتترفع أول ما النت يرجع');
+  }
 }
 $('#cancelSession').onclick = async ()=>{
   const { s } = closeCtx; if(!s) return;
@@ -768,7 +805,7 @@ function startApp(){
 $('#loginBtn').onclick = async () => {
   const b = $('#loginBtn'); b.disabled = true; $('#loginErr').textContent = '';
   try{
-    await doLogin($('#loginEmail').value.trim(), $('#loginPass').value);
+    await doLogin($('#loginPass').value);
     $('#loginPass').value = ''; startApp();
   }catch(e){ $('#loginErr').textContent = 'البيانات غلط أو في مشكلة في الاتصال'; }
   b.disabled = false;
