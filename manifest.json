@@ -1,0 +1,11 @@
+{
+  "name": "Benzo",
+  "short_name": "Benzo",
+  "start_url": "/benzo/",
+  "scope": "/benzo/",
+  "display": "standalone",
+  "background_color": "#FFF7EE",
+  "theme_color": "#FFF7EE",
+  "dir": "rtl",
+  "lang": "ar"
+}
