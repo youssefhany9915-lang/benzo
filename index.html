@@ -241,6 +241,16 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
   <button class="linkbtn" id="cancelSession">إلغاء الجلسة</button>
 </div>
 
+<div class="sheet" id="accountSheet">
+  <div class="grab"></div>
+  <button class="backbtn" data-close aria-label="رجوع">رجوع</button>
+  <h3>حسابي</h3>
+  <p class="hint" id="accHint"></p>
+  <div class="field"><label>كلمة سر جديدة (٦ حروف على الأقل)</label><input id="newPass" type="password" autocomplete="new-password"></div>
+  <button class="btn primary" id="savePassBtn">تغيير كلمة السر</button>
+  <button class="linkbtn" id="logoutBtn">تسجيل الخروج</button>
+</div>
+
 <div class="sheet" id="shiftSheet">
   <div class="grab"></div>
   <button class="backbtn" data-close aria-label="رجوع">رجوع</button>
@@ -263,6 +273,12 @@ header{padding:calc(20px + env(safe-area-inset-top)) 0 6px}
   <h3>الأسعار والإعدادات</h3>
   <p class="hint">غيّر سعر الساعة لأي جهاز. التغيير يسري على الجلسات الجديدة.</p>
   <div class="devlist" id="devList"></div>
+  <div class="summary" style="margin-top:6px">
+    <div class="row" style="display:block"><b style="display:block;margin-bottom:8px;color:var(--ink)">إعادة تعيين كلمة سر موظف</b></div>
+    <div class="field" style="margin-bottom:10px"><label>إيميل الموظف</label><input id="resetEmail" value="cashier@benzo.app" autocomplete="off"></div>
+    <div class="field" style="margin-bottom:10px"><label>كلمة السر الجديدة</label><input id="resetPass" type="password" autocomplete="new-password"></div>
+    <button class="btn ghost" id="resetPassBtn">إعادة التعيين</button>
+  </div>
   <div class="actions">
     <button class="btn ghost" data-close>إغلاق</button>
     <button class="btn primary" id="saveDevices">حفظ</button>
@@ -690,6 +706,48 @@ if(document.getElementById('closeShiftBtn')) document.getElementById('closeShift
   b.disabled = false;
 };
 
+/* الحساب وكلمات السر */
+function openAccount(){
+  const isMgr = AUTH && AUTH.role==='manager';
+  $('#accHint').textContent = ((AUTH && AUTH.name) || '') + ' — ' + (isMgr ? 'مدير' : 'كاشير');
+  $('#newPass').value = '';
+  openSheet('#accountSheet');
+}
+var rc = document.getElementById('roleChip');
+if(rc) rc.onclick = openAccount;
+var lb = document.getElementById('logoutBtn');
+if(lb) lb.onclick = () => { clearAuth(); location.reload(); };
+var sp = document.getElementById('savePassBtn');
+if(sp) sp.onclick = async () => {
+  const v = document.getElementById('newPass').value;
+  if(v.length < 6){ toast('كلمة السر لازم ٦ حروف على الأقل', true); return; }
+  sp.disabled = true;
+  try{
+    const r = await fetch(SB_URL+'/auth/v1/user', { method:'PUT',
+      headers:{ apikey:SB_KEY, 'Content-Type':'application/json', Authorization:'Bearer '+AUTH.access_token },
+      body: JSON.stringify({ password: v }) });
+    if(!r.ok){ const j = await r.json().catch(()=>({})); throw new Error(j.msg || j.message || ('HTTP '+r.status)); }
+    closeSheets(); toast('كلمة السر اتغيرت');
+  }catch(e){ toast('مش عارف أغير: '+e.message, true); }
+  sp.disabled = false;
+};
+var rp = document.getElementById('resetPassBtn');
+if(rp) rp.onclick = async () => {
+  const email = document.getElementById('resetEmail').value.trim();
+  const pass = document.getElementById('resetPass').value;
+  if(!email || pass.length < 6){ toast('اكتب الإيميل وكلمة سر ٦ حروف على الأقل', true); return; }
+  rp.disabled = true;
+  try{
+    const r = await fetch(SB_URL+'/functions/v1/admin-reset', { method:'POST',
+      headers:{ apikey:SB_KEY, 'Content-Type':'application/json', Authorization:'Bearer '+AUTH.access_token },
+      body: JSON.stringify({ email, password: pass }) });
+    const j = await r.json().catch(()=>({}));
+    if(!r.ok || !j.ok) throw new Error(j.error || ('HTTP '+r.status));
+    closeSheets(); toast('اتغيرت كلمة سر '+email);
+  }catch(e){ toast('مش عارف أعيد التعيين: '+e.message, true); }
+  rp.disabled = false;
+};
+
 let tt=null;
 function toast(msg, err){
   const t=$('#toast'); t.textContent=msg; t.className='toast on'+(err?' err':'');
@@ -704,8 +762,7 @@ function startApp(){
   const isMgr = AUTH && AUTH.role === 'manager';
   $('#settingsBtn').style.display = isMgr ? '' : 'none';
   const chip = $('#roleChip');
-  if(chip){ chip.textContent = (isMgr ? 'مدير' : 'كاشير') + ' · ' + (AUTH.name || ''); chip.style.display='';
-    chip.onclick = () => { if(confirm('تسجيل الخروج؟')){ clearAuth(); location.reload(); } }; }
+  if(chip){ chip.textContent = (isMgr ? 'مدير' : 'كاشير') + ' · ' + (AUTH.name || ''); chip.style.display=''; }
   load();
 }
 $('#loginBtn').onclick = async () => {
